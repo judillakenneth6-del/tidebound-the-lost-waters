@@ -10,10 +10,17 @@ on:
       - "tidebound_-the-lost-waters.zip"
       - ".github/workflows/build-android.yml"
 
+permissions:
+  contents: read
+
 jobs:
   build:
-    name: Build Android APK
+    name: Build Tidebound
     runs-on: ubuntu-latest
+
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
       - name: Checkout repository
@@ -33,20 +40,77 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Extract game project
+      # The repository contains the ZIP, not the extracted project.
+      - name: Extract Tidebound ZIP
+        shell: bash
         run: |
-          test -f tidebound_-the-lost-waters.zip
-          mkdir -p game
-          unzip -q -o tidebound_-the-lost-waters.zip -d game
-          test -f game/package.json
-          test -f game/bun.lock
+          set -e
 
-      - name: Install Android SDK
-        uses: android-actions/setup-android@v3
+          ZIP_FILE="tidebound_-the-lost-waters.zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: Project ZIP not found: $ZIP_FILE"
+            echo "Repository files:"
+            ls -la
+            exit 1
+          fi
+
+          rm -rf game
+          mkdir -p game
+          unzip -q "$ZIP_FILE" -d game
+
+          if [ ! -f game/package.json ]; then
+            echo "ERROR: package.json was not found at game/package.json."
+            echo "Extracted project structure:"
+            find game -maxdepth 3 -type f | head -100
+            exit 1
+          fi
+
+          echo "Project extracted successfully."
+          ls -la game
+
+      # Use the SDK already installed on GitHub's runner.
+      # Do not use android-actions/setup-android.
+      - name: Locate Android SDK manager
+        shell: bash
+        run: |
+          set -e
+
+          if [ ! -d "$ANDROID_HOME" ]; then
+            echo "Android SDK directory not found: $ANDROID_HOME"
+            exit 1
+          fi
+
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager was not found."
+            find "$ANDROID_HOME" -maxdepth 4 -type f | head -100
+            exit 1
+          fi
+
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+
+          echo "Using SDK manager: $SDKMANAGER"
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          set -e
+          yes | "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
+            --licenses || true
 
       - name: Install Android SDK packages
+        shell: bash
         run: |
-          sdkmanager --install \
+          set -e
+
+          "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
+            --install \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
@@ -69,6 +133,7 @@ jobs:
         working-directory: game
         run: |
           rm -f capacitor.config.ts capacitor.config.js
+
           cat > capacitor.config.json <<'EOF'
           {
             "appId": "com.tidebound.lostwaters",
@@ -79,25 +144,37 @@ jobs:
 
       - name: Add Android platform
         working-directory: game
-        run: bunx cap add android
+        shell: bash
+        run: |
+          if [ ! -d android ]; then
+            bunx cap add android
+          else
+            echo "Android platform already exists."
+          fi
 
-      - name: Sync Android project
+      - name: Synchronize Android project
         working-directory: game
         run: bunx cap sync android
 
-      - name: Build APK
+      - name: Build debug APK
         working-directory: game/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
       - name: Verify APK
+        shell: bash
         run: |
           APK="game/android/app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$APK"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK was not generated."
+            exit 1
+          fi
+
           ls -lh "$APK"
 
-      - name: Upload APK
+      - name: Upload Tidebound APK
         uses: actions/upload-artifact@v4
         with:
           name: Tidebound-Android-APK
