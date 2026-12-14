@@ -15,6 +15,9 @@ jobs:
     name: Build Android APK
     runs-on: ubuntu-latest
 
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -28,40 +31,42 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Locate SDK Manager
+      - name: Find Android SDK Manager
         shell: bash
         run: |
-          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager | sort -V | tail -n 1)
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: Android SDK Manager not found."
+            echo "Android SDK Manager not found."
             exit 1
           fi
 
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-          echo "Found SDK Manager: $SDKMANAGER"
+          echo "Using: $SDKMANAGER"
 
       - name: Accept Android SDK licenses
+        shell: bash
         run: |
-          yes | "$SDKMANAGER" --licenses || true
+          yes | "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" --licenses || true
 
       - name: Install Android SDK packages
         run: |
-          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
-      - name: Install dependencies
+      - name: Install project dependencies
         run: bun install --frozen-lockfile
 
-      - name: Install Capacitor
+      - name: Add Capacitor
         run: |
           bun add @capacitor/core@^7 @capacitor/android@^7
           bun add -d @capacitor/cli@^7
 
-      - name: Build web game
+      - name: Build Tidebound
         run: bun run build
 
       - name: Configure Capacitor
@@ -78,10 +83,10 @@ jobs:
           export default config;
           EOF
 
-      - name: Create Android project
+      - name: Create Android application
         run: bunx cap add android
 
-      - name: Sync Android project
+      - name: Sync Android application
         run: bunx cap sync android
 
       - name: Build APK
@@ -90,7 +95,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Upload APK
+      - name: Upload Tidebound APK
         uses: actions/upload-artifact@v4
         with:
           name: Tidebound-Android-APK
