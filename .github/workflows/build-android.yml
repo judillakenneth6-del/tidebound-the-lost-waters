@@ -6,69 +6,47 @@ on:
   push:
     branches:
       - main
-
-permissions:
-  contents: read
+    paths:
+      - "tidebound_-the-lost-waters.zip"
+      - ".github/workflows/build-android.yml"
 
 jobs:
   build:
-    name: Build Tidebound APK
+    name: Build Android APK
     runs-on: ubuntu-latest
-
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: 22
 
-      - name: Setup Bun
+      - name: Set up Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Setup Java
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: "21"
 
-      - name: Extract Tidebound ZIP
+      - name: Extract game project
         run: |
+          test -f tidebound_-the-lost-waters.zip
           mkdir -p game
-          unzip -q tidebound_-the-lost-waters.zip -d game
+          unzip -q -o tidebound_-the-lost-waters.zip -d game
+          test -f game/package.json
+          test -f game/bun.lock
 
-          if [ ! -f game/package.json ]; then
-            echo "ERROR: package.json missing from extracted ZIP."
-            find game -maxdepth 3 -type f | head -100
-            exit 1
-          fi
-
-          echo "Tidebound project extracted successfully."
-
-      - name: Locate Android SDK Manager
-        run: |
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f -name sdkmanager | sort -V | tail -n 1)
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: Android SDK Manager not found."
-            exit 1
-          fi
-
-          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-
-      - name: Accept Android licenses
-        run: |
-          yes | "$SDKMANAGER" \
-            --sdk_root="$ANDROID_HOME" --licenses || true
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Install Android SDK packages
         run: |
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+          sdkmanager --install \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
@@ -80,29 +58,26 @@ jobs:
       - name: Install Capacitor
         working-directory: game
         run: |
-          bun add @capacitor/core@^7 @capacitor/android@^7
-          bun add -d @capacitor/cli@^7
+          bun add @capacitor/core@7 @capacitor/android@7
+          bun add -d @capacitor/cli@7
 
-      - name: Build Tidebound
+      - name: Build web game
         working-directory: game
         run: bun run build
 
-      - name: Configure Capacitor
+      - name: Create Capacitor configuration
         working-directory: game
         run: |
-          cat > capacitor.config.ts <<'EOF'
-          import type { CapacitorConfig } from '@capacitor/cli';
-
-          const config: CapacitorConfig = {
-            appId: 'com.tidebound.lostwaters',
-            appName: 'Tidebound',
-            webDir: 'dist'
-          };
-
-          export default config;
+          rm -f capacitor.config.ts capacitor.config.js
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.tidebound.lostwaters",
+            "appName": "Tidebound",
+            "webDir": "dist"
+          }
           EOF
 
-      - name: Create Android project
+      - name: Add Android platform
         working-directory: game
         run: bunx cap add android
 
@@ -114,7 +89,13 @@ jobs:
         working-directory: game/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Verify APK
+        run: |
+          APK="game/android/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
