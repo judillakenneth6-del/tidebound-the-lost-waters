@@ -28,10 +28,16 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          yes | sdkmanager --licenses || true
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
 
-      - name: Install project dependencies
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Install dependencies
         run: bun install --frozen-lockfile
 
       - name: Install Capacitor
@@ -42,7 +48,7 @@ jobs:
       - name: Build web game
         run: bun run build
 
-      - name: Create Capacitor configuration
+      - name: Configure Capacitor
         run: |
           cat > capacitor.config.ts <<'EOF'
           import type { CapacitorConfig } from '@capacitor/cli';
@@ -50,8 +56,7 @@ jobs:
           const config: CapacitorConfig = {
             appId: 'com.tidebound.lostwaters',
             appName: 'Tidebound',
-            webDir: 'dist',
-            bundledWebRuntime: false,
+            webDir: 'dist'
           };
 
           export default config;
@@ -60,7 +65,7 @@ jobs:
       - name: Create Android project
         run: bunx cap add android
 
-      - name: Sync game into Android
+      - name: Sync Android project
         run: bunx cap sync android
 
       - name: Build APK
