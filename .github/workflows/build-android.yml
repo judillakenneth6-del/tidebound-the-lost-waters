@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build Tidebound APK
     runs-on: ubuntu-latest
 
     env:
@@ -21,6 +21,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -31,34 +36,26 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Locate Tidebound project
-        shell: bash
+      - name: Extract Tidebound ZIP
         run: |
-          PACKAGE=$(find . -type f -name package.json \
-            -not -path '*/node_modules/*' \
-            -not -path '*/android/*' | head -n 1)
+          mkdir -p game
+          unzip -q tidebound_-the-lost-waters.zip -d game
 
-          if [ -z "$PACKAGE" ]; then
-            echo "ERROR: No package.json found."
-            echo "Repository contents:"
-            find . -maxdepth 4 -type f | head -100
+          if [ ! -f game/package.json ]; then
+            echo "ERROR: package.json missing from extracted ZIP."
+            find game -maxdepth 3 -type f | head -100
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PACKAGE")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-          echo "Found Tidebound project in: $PROJECT_DIR"
-          ls -la "$PROJECT_DIR"
+          echo "Tidebound project extracted successfully."
 
       - name: Locate Android SDK Manager
-        shell: bash
         run: |
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
             -type f -name sdkmanager | sort -V | tail -n 1)
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: SDK Manager not found."
+            echo "ERROR: Android SDK Manager not found."
             exit 1
           fi
 
@@ -69,7 +66,7 @@ jobs:
           yes | "$SDKMANAGER" \
             --sdk_root="$ANDROID_HOME" --licenses || true
 
-      - name: Install Android packages
+      - name: Install Android SDK packages
         run: |
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
             "platform-tools" \
@@ -77,21 +74,21 @@ jobs:
             "build-tools;35.0.0"
 
       - name: Install project dependencies
-        working-directory: ${{ env.PROJECT_DIR }}
+        working-directory: game
         run: bun install --frozen-lockfile
 
       - name: Install Capacitor
-        working-directory: ${{ env.PROJECT_DIR }}
+        working-directory: game
         run: |
           bun add @capacitor/core@^7 @capacitor/android@^7
           bun add -d @capacitor/cli@^7
 
-      - name: Build game
-        working-directory: ${{ env.PROJECT_DIR }}
+      - name: Build Tidebound
+        working-directory: game
         run: bun run build
 
       - name: Configure Capacitor
-        working-directory: ${{ env.PROJECT_DIR }}
+        working-directory: game
         run: |
           cat > capacitor.config.ts <<'EOF'
           import type { CapacitorConfig } from '@capacitor/cli';
@@ -106,15 +103,15 @@ jobs:
           EOF
 
       - name: Create Android project
-        working-directory: ${{ env.PROJECT_DIR }}
+        working-directory: game
         run: bunx cap add android
 
       - name: Sync Android project
-        working-directory: ${{ env.PROJECT_DIR }}
+        working-directory: game
         run: bunx cap sync android
 
       - name: Build APK
-        working-directory: ${{ env.PROJECT_DIR }}/android
+        working-directory: game/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
@@ -123,7 +120,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Tidebound-Android-APK
-          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          path: game/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
           
